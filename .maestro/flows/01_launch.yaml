@@ -1,0 +1,17 @@
+appId: com.dashquest.app
+---
+- launchApp:
+    clearState: false
+- extendedWaitUntil:
+    visible:
+      id: "hud-score"
+    timeout: 150000
+- assertVisible:
+    id: "hud-score"
+- assertVisible:
+    id: "hud-coins"
+- assertVisible:
+    id: "hud-distance"
+- assertVisible:
+    text: "SCORE"
+- takeScreenshot: .maestro/artifacts/01_launch

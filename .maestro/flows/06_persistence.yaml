@@ -1,0 +1,76 @@
+appId: com.dashquest.app
+---
+# Persistence smoke: relaunch and verify Home stat labels are present.
+# This flow does not compare values or verify lifetime-coin increments.
+- launchApp:
+    clearState: false
+- extendedWaitUntil:
+    visible:
+      id: "hud-score"
+    timeout: 15000
+- tapOn:
+    text: "DEBUG ▶"
+    optional: true
+- tapOn:
+    text: "DEBUG ▼"
+    optional: true
+- extendedWaitUntil:
+    visible:
+      id: "debug-force-game-over"
+    timeout: 10000
+- tapOn:
+    id: "debug-force-game-over"
+- extendedWaitUntil:
+    visible:
+      id: "game-over-overlay"
+    timeout: 10000
+- tapOn:
+    id: "game-over-home"
+- extendedWaitUntil:
+    visible:
+      id: "home-best"
+    timeout: 10000
+- assertVisible:
+    id: "home-best"
+- assertVisible:
+    id: "home-lifetime-coins"
+- assertVisible:
+    id: "home-games-played"
+- takeScreenshot: .maestro/artifacts/06_home_before_relaunch
+- stopApp
+- launchApp:
+    clearState: false
+- extendedWaitUntil:
+    visible:
+      id: "hud-score"
+    timeout: 15000
+# Navigate to Home to read persisted labels after relaunch.
+- tapOn:
+    text: "DEBUG ▶"
+    optional: true
+- tapOn:
+    text: "DEBUG ▼"
+    optional: true
+- extendedWaitUntil:
+    visible:
+      id: "debug-force-game-over"
+    timeout: 10000
+- tapOn:
+    id: "debug-force-game-over"
+- extendedWaitUntil:
+    visible:
+      id: "game-over-home"
+    timeout: 10000
+- tapOn:
+    id: "game-over-home"
+- extendedWaitUntil:
+    visible:
+      id: "home-best"
+    timeout: 10000
+- assertVisible:
+    id: "home-best"
+- assertVisible:
+    id: "home-lifetime-coins"
+- assertVisible:
+    id: "home-games-played"
+- takeScreenshot: .maestro/artifacts/06_home_after_relaunch

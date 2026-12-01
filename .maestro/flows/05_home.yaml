@@ -1,0 +1,36 @@
+appId: com.dashquest.app
+---
+- launchApp:
+    clearState: false
+- extendedWaitUntil:
+    visible:
+      id: "hud-score"
+    timeout: 15000
+- tapOn:
+    id: "debug-toggle"
+    optional: true
+- extendedWaitUntil:
+    visible:
+      id: "debug-force-game-over"
+    timeout: 10000
+- tapOn:
+    id: "debug-force-game-over"
+- extendedWaitUntil:
+    visible:
+      id: "game-over-overlay"
+    timeout: 10000
+- tapOn:
+    id: "game-over-home"
+- extendedWaitUntil:
+    visible:
+      id: "home-play"
+    timeout: 10000
+- assertVisible:
+    id: "home-play"
+- assertVisible:
+    id: "home-best"
+- assertVisible:
+    id: "home-lifetime-coins"
+- assertVisible:
+    id: "home-games-played"
+- takeScreenshot: .maestro/artifacts/05_home

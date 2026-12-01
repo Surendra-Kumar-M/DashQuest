@@ -1,0 +1,43 @@
+appId: com.dashquest.app
+---
+- launchApp:
+    clearState: false
+- extendedWaitUntil:
+    visible:
+      id: "hud-score"
+    timeout: 15000
+- tapOn:
+    id: "debug-toggle"
+    optional: true
+- extendedWaitUntil:
+    visible:
+      id: "debug-force-game-over"
+    timeout: 10000
+- tapOn:
+    id: "debug-force-game-over"
+- extendedWaitUntil:
+    visible:
+      id: "game-over-overlay"
+    timeout: 10000
+- tapOn:
+    id: "game-over-play-again"
+- extendedWaitUntil:
+    visible:
+      id: "hud-score"
+    timeout: 10000
+- assertNotVisible:
+    id: "game-over-overlay"
+- assertVisible:
+    id: "hud-score"
+- assertVisible:
+    id: "hud-coins"
+- assertVisible:
+    id: "hud-distance"
+# Verify player accepts input after restart.
+- swipe:
+    direction: LEFT
+- waitForAnimationToEnd:
+    timeout: 1500
+- assertVisible:
+    id: "hud-score"
+- takeScreenshot: .maestro/artifacts/04_restart

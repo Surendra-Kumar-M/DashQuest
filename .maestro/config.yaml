@@ -1,0 +1,5 @@
+# Maestro workspace config for DashQuest Phase 3
+# Use with: maestro test .maestro/flows
+appId: com.dashquest.app
+flows:
+  - flows/*.yaml

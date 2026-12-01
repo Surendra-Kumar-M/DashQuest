@@ -1,0 +1,31 @@
+appId: com.dashquest.app
+---
+- launchApp:
+    clearState: false
+- extendedWaitUntil:
+    visible:
+      id: "hud-score"
+    timeout: 150000
+- swipe:
+    direction: LEFT
+- waitForAnimationToEnd:
+    timeout: 1500
+- swipe:
+    direction: RIGHT
+- waitForAnimationToEnd:
+    timeout: 1500
+- swipe:
+    direction: UP
+- waitForAnimationToEnd:
+    timeout: 1500
+- swipe:
+    direction: DOWN
+- waitForAnimationToEnd:
+    timeout: 1500
+- assertVisible:
+    id: "hud-score"
+- assertVisible:
+    id: "hud-coins"
+- assertVisible:
+    id: "hud-distance"
+- takeScreenshot: .maestro/artifacts/02_player_controls

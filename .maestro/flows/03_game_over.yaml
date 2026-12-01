@@ -1,0 +1,36 @@
+appId: com.dashquest.app
+---
+- launchApp:
+    clearState: false
+- extendedWaitUntil:
+    visible:
+      id: "hud-score"
+    timeout: 15000
+# Open dev debug panel and use dev-only FORCE GAME OVER control.
+- tapOn:
+    id: "debug-toggle"
+    optional: true
+- extendedWaitUntil:
+    visible:
+      id: "debug-force-game-over"
+    timeout: 10000
+- tapOn:
+    id: "debug-force-game-over"
+- extendedWaitUntil:
+    visible:
+      id: "game-over-overlay"
+    timeout: 10000
+- assertVisible:
+    id: "game-over-overlay"
+- assertVisible: "GAME OVER"
+- assertVisible:
+    id: "game-over-score"
+- assertVisible:
+    id: "game-over-distance"
+- assertVisible:
+    id: "game-over-coins"
+- assertVisible:
+    id: "game-over-play-again"
+- assertVisible:
+    id: "game-over-home"
+- takeScreenshot: .maestro/artifacts/03_game_over

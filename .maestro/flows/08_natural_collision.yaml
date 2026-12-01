@@ -1,0 +1,66 @@
+appId: com.dashquest.app
+---
+# Natural collision flow (dev-only debug control). Does NOT use FORCE GAME OVER.
+# Uses debug-spawn-road-block: spawns ROAD_BLOCK in player lane at distance 110.
+# Normal collisionSystem -> COLLIDED -> 900ms -> GAME_OVER.
+- launchApp:
+    clearState: true
+- tapOn:
+    text: "Continue"
+    optional: true
+- extendedWaitUntil:
+    visible:
+      id: "hud-score"
+    timeout: 20000
+# Open debug panel
+- extendedWaitUntil:
+    visible:
+      id: "debug-toggle"
+    timeout: 10000
+- tapOn:
+    id: "debug-toggle"
+- extendedWaitUntil:
+    visible:
+      id: "debug-spawn-road-block"
+    timeout: 10000
+- assertVisible:
+    id: "debug-spawn-road-block"
+# Isolate the manual obstacle from random spawns and any state accumulated while opening the panel.
+- tapOn:
+    text: "AUTO ON"
+- extendedWaitUntil:
+    visible:
+      text: "AUTO OFF"
+    timeout: 5000
+- tapOn:
+    text: "RESET"
+- extendedWaitUntil:
+    visible:
+      text: "SCORE\n0"
+    timeout: 10000
+# Wait for the native phase text so the request is handled while RUNNING.
+- extendedWaitUntil:
+    visible:
+      text: "RUNNING"
+    timeout: 10000
+- tapOn:
+    id: "debug-spawn-road-block"
+- takeScreenshot: .maestro/artifacts/08_after_spawn
+# Road block at distance 110, speed ~520u/s => reaches player in ~0.21s.
+# Then COLLIDED for 900ms before GAME_OVER.
+- extendedWaitUntil:
+    visible:
+      id: "game-over-overlay"
+    timeout: 8000
+- assertVisible:
+    id: "game-over-overlay"
+- assertVisible: "GAME OVER"
+- assertVisible:
+    id: "game-over-score"
+- assertVisible:
+    id: "game-over-coins"
+- assertVisible:
+    id: "game-over-distance"
+# Phase label should be GAME_OVER (dev HUD probe also exposes phase:GAME_OVER).
+- assertVisible: "phase:GAME_OVER"
+- takeScreenshot: .maestro/artifacts/08_game_over

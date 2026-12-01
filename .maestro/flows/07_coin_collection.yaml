@@ -1,0 +1,77 @@
+appId: com.dashquest.app
+---
+# Deterministic coin collection (dev-only debug control). Does NOT use FORCE GAME OVER.
+# Uses debug-spawn-coin which spawns 1 coin in player lane at predictable distance (140).
+# - launchApp:
+#     clearState: true
+# - tapOn:
+#     text: "Continue"
+#     optional: true
+# - extendedWaitUntil:
+#     visible:
+#       id: "hud-score"
+#     timeout: 200000
+- assertVisible:
+    id: "hud-coins"
+- assertVisible:
+    id: "hud-score"
+# Open debug panel
+- extendedWaitUntil:
+    visible:
+      id: "debug-toggle"
+    timeout: 100000
+- tapOn:
+    id: "debug-toggle"
+- extendedWaitUntil:
+    visible:
+      id: "debug-spawn-coin"
+    timeout: 100000
+- assertVisible:
+    id: "debug-spawn-coin"
+# Isolate the manual coin from random spawns and any state accumulated while opening the panel.
+- tapOn:
+    text: "AUTO ON"
+- extendedWaitUntil:
+    visible:
+      text: "AUTO OFF"
+    timeout: 5000
+- tapOn:
+    text: "RESET"
+- extendedWaitUntil:
+    visible:
+      text: "SCORE\n0"
+    timeout: 100000
+# Record the clean baseline.
+- assertVisible:
+    text: "0"
+- copyTextFrom:
+    id: "hud-coins"
+- takeScreenshot: .maestro/artifacts/07_before_spawn
+# Wait for the native phase text before requesting a spawn.
+- extendedWaitUntil:
+    visible:
+      text: "RUNNING"
+    timeout: 10000
+# Tap spawn coin once (control dedupes pending coin in frame loop).
+- tapOn:
+    id: "debug-spawn-coin"
+- takeScreenshot: .maestro/artifacts/07_after_spawn
+# Wait for coin to travel to player (distance ~140 at ~520u/s ~= 0.27s + collect anim 220ms).
+- waitForAnimationToEnd:
+    timeout: 3000
+- extendedWaitUntil:
+    visible:
+      text: "1"
+    timeout: 5000
+- assertVisible:
+    text: "1"
+# Score should increase (distance score + coin score 100). Assert score is not 0.
+- assertNotVisible:
+    text: "SCORE\n0"
+- takeScreenshot: .maestro/artifacts/07_after_collect
+# Verify not collected twice - wait additional time and confirm still 1.
+- waitForAnimationToEnd:
+    timeout: 3000
+- assertVisible:
+    text: "1"
+- takeScreenshot: .maestro/artifacts/07_no_double_collect
