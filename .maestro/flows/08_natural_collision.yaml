@@ -11,12 +11,12 @@ appId: com.dashquest.app
 - extendedWaitUntil:
     visible:
       id: "hud-score"
-    timeout: 20000
+    timeout: 150000
 # Open debug panel
 - extendedWaitUntil:
     visible:
       id: "debug-toggle"
-    timeout: 10000
+    timeout: 20000
 - tapOn:
     id: "debug-toggle"
 - extendedWaitUntil:
@@ -34,17 +34,21 @@ appId: com.dashquest.app
     timeout: 5000
 - tapOn:
     text: "RESET"
+# Wait for RN reset acknowledgment (run:2) and confirm RUNNING before spawning ROAD_BLOCK.
 - extendedWaitUntil:
     visible:
-      text: "SCORE\n0"
+      id: "hud-run"
+      text: "run:2"
     timeout: 10000
-# Wait for the native phase text so the request is handled while RUNNING.
 - extendedWaitUntil:
     visible:
-      text: "RUNNING"
-    timeout: 10000
+      id: "hud-phase"
+      text: "phase:RUNNING"
+    timeout: 5000
 - tapOn:
     id: "debug-spawn-road-block"
+- tapOn:
+    id: "debug-toggle"
 - takeScreenshot: .maestro/artifacts/08_after_spawn
 # Road block at distance 110, speed ~520u/s => reaches player in ~0.21s.
 # Then COLLIDED for 900ms before GAME_OVER.
@@ -54,13 +58,16 @@ appId: com.dashquest.app
     timeout: 8000
 - assertVisible:
     id: "game-over-overlay"
-- assertVisible: "GAME OVER"
+- assertVisible:
+    id: "game-over-title"
+    text: "phase:GAME_OVER"
 - assertVisible:
     id: "game-over-score"
 - assertVisible:
     id: "game-over-coins"
 - assertVisible:
     id: "game-over-distance"
-# Phase label should be GAME_OVER (dev HUD probe also exposes phase:GAME_OVER).
-- assertVisible: "phase:GAME_OVER"
+- assertVisible:
+    id: "hud-phase"
+    text: "phase:GAME_OVER"
 - takeScreenshot: .maestro/artifacts/08_game_over

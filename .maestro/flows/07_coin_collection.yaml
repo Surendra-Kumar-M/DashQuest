@@ -2,15 +2,15 @@ appId: com.dashquest.app
 ---
 # Deterministic coin collection (dev-only debug control). Does NOT use FORCE GAME OVER.
 # Uses debug-spawn-coin which spawns 1 coin in player lane at predictable distance (140).
-# - launchApp:
-#     clearState: true
-# - tapOn:
-#     text: "Continue"
-#     optional: true
-# - extendedWaitUntil:
-#     visible:
-#       id: "hud-score"
-#     timeout: 200000
+- launchApp:
+    clearState: true
+- tapOn:
+    text: "Continue"
+    optional: true
+- extendedWaitUntil:
+    visible:
+      id: "hud-score"
+    timeout: 150000
 - assertVisible:
     id: "hud-coins"
 - assertVisible:
@@ -19,13 +19,13 @@ appId: com.dashquest.app
 - extendedWaitUntil:
     visible:
       id: "debug-toggle"
-    timeout: 100000
+    timeout: 20000
 - tapOn:
     id: "debug-toggle"
 - extendedWaitUntil:
     visible:
       id: "debug-spawn-coin"
-    timeout: 100000
+    timeout: 10000
 - assertVisible:
     id: "debug-spawn-coin"
 # Isolate the manual coin from random spawns and any state accumulated while opening the panel.
@@ -37,41 +37,49 @@ appId: com.dashquest.app
     timeout: 5000
 - tapOn:
     text: "RESET"
+# Wait for RN reset acknowledgment (run:2) and confirm clean baseline before spawning.
 - extendedWaitUntil:
     visible:
-      text: "SCORE\n0"
-    timeout: 100000
-# Record the clean baseline.
-- assertVisible:
-    text: "0"
-- copyTextFrom:
-    id: "hud-coins"
-- takeScreenshot: .maestro/artifacts/07_before_spawn
-# Wait for the native phase text before requesting a spawn.
-- extendedWaitUntil:
-    visible:
-      text: "RUNNING"
+      id: "hud-run"
+      text: "run:2"
     timeout: 10000
-# Tap spawn coin once (control dedupes pending coin in frame loop).
-- tapOn:
-    id: "debug-spawn-coin"
-- takeScreenshot: .maestro/artifacts/07_after_spawn
-# Wait for coin to travel to player (distance ~140 at ~520u/s ~= 0.27s + collect anim 220ms).
-- waitForAnimationToEnd:
-    timeout: 3000
 - extendedWaitUntil:
     visible:
-      text: "1"
+      id: "hud-phase"
+      text: "phase:RUNNING"
     timeout: 5000
 - assertVisible:
-    text: "1"
+    id: "hud-coins"
+    text: "coins:0"
+- takeScreenshot: .maestro/artifacts/07_before_spawn
+# Tap spawn coin once (control dedupes pending coin in frame loop), then collapse DebugPanel so HUD is unobstructed.
+- tapOn:
+    id: "debug-spawn-coin"
+- tapOn:
+    id: "debug-toggle"
+- takeScreenshot: .maestro/artifacts/07_after_spawn
+# Wait for coin to travel to player (distance ~140 at ~520u/s ~= 0.27s) and update HUD.
+- extendedWaitUntil:
+    visible:
+      id: "hud-coins"
+      text: "coins:1"
+    timeout: 5000
+- assertVisible:
+    id: "hud-coins"
+    text: "coins:1"
 # Score should increase (distance score + coin score 100). Assert score is not 0.
 - assertNotVisible:
-    text: "SCORE\n0"
+    id: "hud-score"
+    text: "score:0"
 - takeScreenshot: .maestro/artifacts/07_after_collect
-# Verify not collected twice - wait additional time and confirm still 1.
-- waitForAnimationToEnd:
-    timeout: 3000
-- assertVisible:
-    text: "1"
+# Verify not collected twice across consecutive UI checks.
+- repeat:
+    times: 5
+    commands:
+      - assertVisible:
+          id: "hud-coins"
+          text: "coins:1"
+      - assertNotVisible:
+          id: "hud-coins"
+          text: "coins:2"
 - takeScreenshot: .maestro/artifacts/07_no_double_collect

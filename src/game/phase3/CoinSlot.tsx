@@ -1,3 +1,4 @@
+import { memo } from 'react';
 import { Circle, Group, Oval } from '@shopify/react-native-skia';
 import {
   useDerivedValue,
@@ -24,7 +25,12 @@ interface CoinSlotProps {
   geometry: DerivedValue<RoadGeometry>;
 }
 
-export function CoinSlot({ index, buffers, version, geometry }: CoinSlotProps) {
+export const CoinSlot = memo(function CoinSlot({
+  index,
+  buffers,
+  version,
+  geometry,
+}: CoinSlotProps) {
   const active = useDerivedValue(() => {
     version.value;
     return buffers.value.active[index] > 0.5 ? 1 : 0;
@@ -132,4 +138,4 @@ export function CoinSlot({ index, buffers, version, geometry }: CoinSlotProps) {
       <Circle cx={highlightX} cy={highlightY} r={highlightR} color="#FFF8DC" opacity={0.55} />
     </Group>
   );
-}
+});

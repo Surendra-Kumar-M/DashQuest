@@ -34,6 +34,11 @@
       "expo-audio",
       "expo-dev-client",
       "expo-asset"
-    ]
+    ],
+    "extra": {
+      "eas": {
+        "projectId": "1b4c0838-2b19-4c02-9c4d-e724fecd0013"
+      }
+    }
   }
 }

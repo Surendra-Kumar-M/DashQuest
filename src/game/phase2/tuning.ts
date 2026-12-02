@@ -39,11 +39,32 @@ export const DESPAWN_FADE_DISTANCE = 90;
 export const DEFAULT_DEBUG_SEED = 20261130;
 
 export interface ObstacleSpec {
-  width: number;
-  height: number;
-  depth: number;
-  clearanceHeight: number;
+  readonly width: number;
+  readonly height: number;
+  readonly depth: number;
+  readonly clearanceHeight: number;
 }
+
+const LOW_BARRIER_SPEC: ObstacleSpec = Object.freeze({
+  width: 86,
+  height: 38,
+  depth: 52,
+  clearanceHeight: 0,
+});
+
+const OVERHEAD_BARRIER_SPEC: ObstacleSpec = Object.freeze({
+  width: 96,
+  height: 88,
+  depth: 54,
+  clearanceHeight: 72,
+});
+
+const ROAD_BLOCK_SPEC: ObstacleSpec = Object.freeze({
+  width: 78,
+  height: 66,
+  depth: 64,
+  clearanceHeight: 0,
+});
 
 export function clamp01(value: number): number {
   'worklet';
@@ -56,12 +77,12 @@ export function getObstacleSpec(type: ObstacleType): ObstacleSpec {
 
   switch (type) {
     case 'LOW_BARRIER':
-      return { width: 86, height: 38, depth: 52, clearanceHeight: 0 };
+      return LOW_BARRIER_SPEC;
     case 'OVERHEAD_BARRIER':
-      return { width: 96, height: 88, depth: 54, clearanceHeight: 72 };
+      return OVERHEAD_BARRIER_SPEC;
     case 'ROAD_BLOCK':
     default:
-      return { width: 78, height: 66, depth: 64, clearanceHeight: 0 };
+      return ROAD_BLOCK_SPEC;
   }
 }
 

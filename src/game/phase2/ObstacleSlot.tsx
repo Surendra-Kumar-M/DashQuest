@@ -1,3 +1,4 @@
+import { memo } from 'react';
 import {
   Circle,
   Group,
@@ -31,7 +32,12 @@ interface ObstacleSlotProps {
   geometry: DerivedValue<RoadGeometry>;
 }
 
-export function ObstacleSlot({ index, buffers, version, geometry }: ObstacleSlotProps) {
+export const ObstacleSlot = memo(function ObstacleSlot({
+  index,
+  buffers,
+  version,
+  geometry,
+}: ObstacleSlotProps) {
   const active = useDerivedValue(() => {
     version.value;
     return buffers.value.active[index] > 0.5 ? 1 : 0;
@@ -288,4 +294,4 @@ export function ObstacleSlot({ index, buffers, version, geometry }: ObstacleSlot
       </Group>
     </>
   );
-}
+});

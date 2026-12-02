@@ -1,19 +1,57 @@
 appId: com.dashquest.app
 ---
-# Persistence smoke: relaunch and verify Home stat labels are present.
-# This flow does not compare values or verify lifetime-coin increments.
+# End-to-end persistence verification across consecutive runs and app relaunch.
+# Verifies games-played, lifetime-coins, and best-score retention without clearing data on relaunch.
 - launchApp:
-    clearState: false
+    clearState: true
+- tapOn:
+    text: "Continue"
+    optional: true
 - extendedWaitUntil:
     visible:
       id: "hud-score"
-    timeout: 15000
+    timeout: 150000
+
+# --- Run 1: Collect 1 coin and finish via FORCE GAME OVER ---
+- extendedWaitUntil:
+    visible:
+      id: "debug-toggle"
+    timeout: 20000
 - tapOn:
-    text: "DEBUG ▶"
-    optional: true
+    id: "debug-toggle"
+- extendedWaitUntil:
+    visible:
+      id: "debug-spawn-coin"
+    timeout: 10000
 - tapOn:
-    text: "DEBUG ▼"
-    optional: true
+    text: "AUTO ON"
+- extendedWaitUntil:
+    visible:
+      text: "AUTO OFF"
+    timeout: 5000
+- tapOn:
+    text: "RESET"
+- extendedWaitUntil:
+    visible:
+      id: "hud-run"
+      text: "run:2"
+    timeout: 10000
+- extendedWaitUntil:
+    visible:
+      id: "hud-phase"
+      text: "phase:RUNNING"
+    timeout: 5000
+- tapOn:
+    id: "debug-spawn-coin"
+- tapOn:
+    id: "debug-toggle"
+- extendedWaitUntil:
+    visible:
+      id: "hud-coins"
+      text: "coins:1"
+    timeout: 5000
+- tapOn:
+    id: "debug-toggle"
 - extendedWaitUntil:
     visible:
       id: "debug-force-game-over"
@@ -24,33 +62,195 @@ appId: com.dashquest.app
     visible:
       id: "game-over-overlay"
     timeout: 10000
+- assertVisible:
+    id: "game-over-coins"
+    text: "final-coins:1"
 - tapOn:
     id: "game-over-home"
 - extendedWaitUntil:
     visible:
-      id: "home-best"
+      id: "home-play"
     timeout: 10000
 - assertVisible:
-    id: "home-best"
+    id: "home-games-played"
+    text: "games-played:1"
 - assertVisible:
     id: "home-lifetime-coins"
+    text: "lifetime-coins:1"
+- assertVisible:
+    id: "home-best"
+    text: "best-score:[1-9][0-9]{2,}"
+- takeScreenshot: .maestro/artifacts/06_after_run_1
+
+# --- Run 2: Play from Home, collect 1 more coin, verify accumulation ---
+- tapOn:
+    id: "home-play"
+- extendedWaitUntil:
+    visible:
+      id: "hud-run"
+      text: "run:3"
+    timeout: 10000
+- extendedWaitUntil:
+    visible:
+      id: "debug-toggle"
+    timeout: 10000
+- tapOn:
+    id: "debug-toggle"
+- extendedWaitUntil:
+    visible:
+      id: "debug-spawn-coin"
+    timeout: 10000
+- tapOn:
+    text: "AUTO ON"
+- extendedWaitUntil:
+    visible:
+      text: "AUTO OFF"
+    timeout: 5000
+- tapOn:
+    text: "RESET"
+- extendedWaitUntil:
+    visible:
+      id: "hud-run"
+      text: "run:4"
+    timeout: 10000
+- extendedWaitUntil:
+    visible:
+      id: "hud-phase"
+      text: "phase:RUNNING"
+    timeout: 5000
+- tapOn:
+    id: "debug-spawn-coin"
+- tapOn:
+    id: "debug-toggle"
+- extendedWaitUntil:
+    visible:
+      id: "hud-coins"
+      text: "coins:1"
+    timeout: 5000
+- tapOn:
+    id: "debug-toggle"
+- extendedWaitUntil:
+    visible:
+      id: "debug-force-game-over"
+    timeout: 10000
+- tapOn:
+    id: "debug-force-game-over"
+- extendedWaitUntil:
+    visible:
+      id: "game-over-overlay"
+    timeout: 10000
+- assertVisible:
+    id: "game-over-coins"
+    text: "final-coins:1"
+- tapOn:
+    id: "game-over-home"
+- extendedWaitUntil:
+    visible:
+      id: "home-play"
+    timeout: 10000
 - assertVisible:
     id: "home-games-played"
+    text: "games-played:2"
+- assertVisible:
+    id: "home-lifetime-coins"
+    text: "lifetime-coins:2"
+- assertVisible:
+    id: "home-best"
+    text: "best-score:[1-9][0-9]{2,}"
 - takeScreenshot: .maestro/artifacts/06_home_before_relaunch
+
+# --- Relaunch without clearing state: complete 0-coin Run 3 and verify persistence ---
 - stopApp
 - launchApp:
     clearState: false
+- tapOn:
+    text: "Continue"
+    optional: true
 - extendedWaitUntil:
     visible:
       id: "hud-score"
-    timeout: 15000
-# Navigate to Home to read persisted labels after relaunch.
+    timeout: 150000
+- extendedWaitUntil:
+    visible:
+      id: "debug-toggle"
+    timeout: 20000
 - tapOn:
-    text: "DEBUG ▶"
-    optional: true
+    id: "debug-toggle"
+- extendedWaitUntil:
+    visible:
+      id: "debug-force-game-over"
+    timeout: 10000
 - tapOn:
-    text: "DEBUG ▼"
-    optional: true
+    text: "AUTO ON"
+- extendedWaitUntil:
+    visible:
+      text: "AUTO OFF"
+    timeout: 5000
+- tapOn:
+    text: "RESET"
+- extendedWaitUntil:
+    visible:
+      id: "hud-run"
+      text: "run:2"
+    timeout: 10000
+- extendedWaitUntil:
+    visible:
+      id: "hud-phase"
+      text: "phase:RUNNING"
+    timeout: 5000
+- tapOn:
+    id: "debug-force-game-over"
+- extendedWaitUntil:
+    visible:
+      id: "game-over-overlay"
+    timeout: 10000
+- assertVisible:
+    id: "game-over-coins"
+    text: "final-coins:0"
+- tapOn:
+    id: "game-over-home"
+- extendedWaitUntil:
+    visible:
+      id: "home-play"
+    timeout: 10000
+- assertVisible:
+    id: "home-games-played"
+    text: "games-played:3"
+- assertVisible:
+    id: "home-lifetime-coins"
+    text: "lifetime-coins:2"
+- assertVisible:
+    id: "home-best"
+    text: "best-score:[1-9][0-9]{2,}"
+- takeScreenshot: .maestro/artifacts/06_home_after_relaunch
+
+# --- Verify Play Again persistence path (Run 4 -> Play Again -> Run 5) ---
+- tapOn:
+    id: "home-play"
+- extendedWaitUntil:
+    visible:
+      id: "hud-run"
+      text: "run:3"
+    timeout: 10000
+- tapOn:
+    id: "debug-toggle"
+- extendedWaitUntil:
+    visible:
+      id: "debug-force-game-over"
+    timeout: 10000
+- tapOn:
+    id: "debug-force-game-over"
+- extendedWaitUntil:
+    visible:
+      id: "game-over-play-again"
+    timeout: 10000
+- tapOn:
+    id: "game-over-play-again"
+- extendedWaitUntil:
+    visible:
+      id: "hud-run"
+      text: "run:4"
+    timeout: 10000
 - extendedWaitUntil:
     visible:
       id: "debug-force-game-over"
@@ -65,12 +265,15 @@ appId: com.dashquest.app
     id: "game-over-home"
 - extendedWaitUntil:
     visible:
-      id: "home-best"
+      id: "home-play"
     timeout: 10000
 - assertVisible:
-    id: "home-best"
+    id: "home-games-played"
+    text: "games-played:5"
 - assertVisible:
     id: "home-lifetime-coins"
+    text: "lifetime-coins:2"
 - assertVisible:
-    id: "home-games-played"
-- takeScreenshot: .maestro/artifacts/06_home_after_relaunch
+    id: "home-best"
+    text: "best-score:[1-9][0-9]{2,}"
+- takeScreenshot: .maestro/artifacts/06_after_play_again

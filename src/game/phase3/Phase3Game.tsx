@@ -11,7 +11,6 @@ import {
   Skia,
   Text as SkText,
   matchFont,
-  notifyChange,
   type SkPath,
 } from '@shopify/react-native-skia';
 import { GestureDetector, usePanGesture } from 'react-native-gesture-handler';
@@ -19,11 +18,29 @@ import {
   useDerivedValue,
   useFrameCallback,
   useSharedValue,
+  type FrameInfo,
   type SharedValue,
 } from 'react-native-reanimated';
 import { scheduleOnRN } from 'react-native-worklets';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { AppState, Platform, StyleSheet, Text, View } from 'react-native';
+import {
+  forwardRef,
+  memo,
+  useCallback,
+  useEffect,
+  useImperativeHandle,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
+import {
+  AppState,
+  Dimensions,
+  Platform,
+  StyleSheet,
+  Text,
+  View,
+  type LayoutChangeEvent,
+} from 'react-native';
 
 import { getRoadGeometry, laneCenterAtY } from '../phase1/geometry';
 import { beginSwipe, endSwipe, updateSwipe, usePlayerInput } from '../phase1/input';
@@ -52,9 +69,19 @@ import {
   stepPhase3,
 } from './phase3Simulation';
 import type { Phase3Runtime } from './types';
-import { DEFAULT_STATS, loadPersistedStats, savePersistedStats } from './storage';
+import {
+  DEFAULT_STATS,
+  loadPersistedStatsDetailed,
+  retryReadFailedFields,
+  savePersistedStatsDetailed,
+  type LoadStatsResult,
+  type StatField,
+} from './storage';
 import { MAX_ACTIVE_COINS } from './tuning';
 import type { GamePhase, PersistedStats } from './types';
+
+const MemoGameOverOverlay = memo(GameOverOverlay);
+const MemoDebugPanel = memo(DebugPanel);
 
 interface GameViewState {
   phase: SharedValue<GamePhase>;
@@ -64,20 +91,161 @@ interface GameViewState {
   playerHeight: SharedValue<number>;
   jumpOffset: SharedValue<number>;
   animProgress: SharedValue<number>;
-  traveled: SharedValue<number>;
-  speed: SharedValue<number>;
   obstacleCount: SharedValue<number>;
   collisionType: SharedValue<number>;
   score: SharedValue<number>;
   coins: SharedValue<number>;
-  distance: SharedValue<number>;
 }
+
+interface HudSnapshot {
+  score: number;
+  coins: number;
+  distance: number;
+  phase: GamePhase;
+  runGeneration: number;
+}
+
+interface HudOverlayHandle {
+  applySnapshot: (snapshot: HudSnapshot) => void;
+}
+
+interface HudOverlayProps {
+  readInitialSnapshot: () => HudSnapshot;
+}
+
+const HudOverlay = memo(
+  forwardRef<HudOverlayHandle, HudOverlayProps>(function HudOverlay(
+    { readInitialSnapshot },
+    ref,
+  ) {
+    const [hud, setHud] = useState<HudSnapshot>(() => readInitialSnapshot());
+
+    useImperativeHandle(
+      ref,
+      () => ({
+        applySnapshot: setHud,
+      }),
+      [],
+    );
+
+    useEffect(() => {
+      setHud(readInitialSnapshot());
+    }, [readInitialSnapshot]);
+
+    return (
+      <>
+        <View style={styles.hud} pointerEvents="none">
+          <View
+            style={styles.hudScorePill}
+            testID="hud-score"
+            accessibilityLabel={`score:${hud.score}`}
+          >
+            <Text style={styles.hudScoreLabel}>SCORE</Text>
+            <Text style={styles.hudScoreValue}>{hud.score.toLocaleString()}</Text>
+          </View>
+          <View style={styles.hudRight}>
+            <View
+              style={styles.hudPill}
+              testID="hud-coins"
+              accessibilityLabel={`coins:${hud.coins}`}
+            >
+              <Text style={styles.hudCoinText}>● {hud.coins}</Text>
+            </View>
+            <View
+              style={styles.hudPill}
+              testID="hud-distance"
+              accessibilityLabel={`distance:${hud.distance}`}
+            >
+              <Text style={styles.hudDistText}>{hud.distance}m</Text>
+            </View>
+          </View>
+        </View>
+
+        {__DEV__ && (
+          <View style={styles.hudPhaseProbe} pointerEvents="box-none">
+            <Text
+              style={styles.hudPhaseProbeText}
+              testID="hud-phase"
+              accessible={true}
+              accessibilityLabel={`phase:${hud.phase}`}
+            >
+              {hud.phase}
+            </Text>
+            <Text
+              style={styles.hudPhaseProbeText}
+              testID="hud-run"
+              accessible={true}
+              accessibilityLabel={`run:${hud.runGeneration}`}
+            >
+              R{hud.runGeneration}
+            </Text>
+          </View>
+        )}
+      </>
+    );
+  }),
+);
+
+interface DevCanvasOverlayProps {
+  canvasSize: SharedValue<{ width: number; height: number }>;
+  phase: SharedValue<GamePhase>;
+  playerState: SharedValue<PlayerState>;
+  lane: SharedValue<number>;
+  animProgress: SharedValue<number>;
+  obstacleCount: SharedValue<number>;
+  coins: SharedValue<number>;
+  score: SharedValue<number>;
+  smoothedFrameMs: SharedValue<number>;
+}
+
+const DevCanvasOverlay = memo(function DevCanvasOverlay({
+  canvasSize,
+  phase,
+  playerState,
+  lane,
+  animProgress,
+  obstacleCount,
+  coins,
+  score,
+  smoothedFrameMs,
+}: DevCanvasOverlayProps) {
+  const systemFontFamily = Platform.OS === 'android' ? 'sans-serif' : 'Helvetica';
+  const bodyFont = useMemo(
+    () => matchFont({ fontFamily: systemFontFamily, fontSize: 14, fontWeight: 'bold' }),
+    [systemFontFamily],
+  );
+
+  const debugBoxY = useDerivedValue(() => Math.max(16, canvasSize.value.height - 130));
+  const debugLine1Y = useDerivedValue(() => debugBoxY.value + 25);
+  const debugLine2Y = useDerivedValue(() => debugBoxY.value + 50);
+  const debugLine3Y = useDerivedValue(() => debugBoxY.value + 75);
+  const debugText = useDerivedValue(() => {
+    const progress = Math.round(animProgress.value * 100);
+    return `PH ${phase.value}  |  ${playerState.value}  |  LANE ${Math.round(lane.value) + 1}/3  |  ANIM ${progress}%`;
+  });
+  const debugText2 = useDerivedValue(
+    () =>
+      `OBS ${Math.round(obstacleCount.value)}  |  COINS ${Math.round(coins.value)}  |  SC ${Math.round(score.value)}`,
+  );
+  const fpsText = useDerivedValue(() => {
+    const frameMs = smoothedFrameMs.value;
+    return `FRAME ${frameMs.toFixed(1)} ms  |  ~${Math.round(1000 / frameMs)} FPS`;
+  });
+
+  return (
+    <>
+      <RoundedRect x={16} y={debugBoxY} width={340} height={100} r={12} color="#050A12" opacity={0.78} />
+      <SkText x={28} y={debugLine1Y} text={debugText} font={bodyFont} color="#8AC926" />
+      <SkText x={28} y={debugLine2Y} text={debugText2} font={bodyFont} color="#8AC926" />
+      <SkText x={28} y={debugLine3Y} text={fpsText} font={bodyFont} color="#8AC926" />
+    </>
+  );
+});
 
 function publishGameState(runtime: Phase3Runtime, view: GameViewState): void {
   'worklet';
 
   const player = runtime.player;
-  view.lane.value = player.lane;
   view.laneVisual.value = player.laneVisual;
   view.playerState.value = player.state;
   view.playerHeight.value = player.height;
@@ -85,14 +253,14 @@ function publishGameState(runtime: Phase3Runtime, view: GameViewState): void {
   view.animProgress.value = player.animProgress;
 
   view.phase.value = runtime.phase;
-  view.traveled.value = runtime.spawn.traveled;
-  view.speed.value = runtime.speed;
-  view.obstacleCount.value = countActiveObstacles(runtime.spawn.obstacles);
   view.collisionType.value = runtime.collisionType;
 
-  view.score.value = getTotalScore(runtime);
-  view.coins.value = runtime.score.coinsCollected;
-  view.distance.value = runtime.score.distanceTraveled;
+  if (__DEV__) {
+    view.lane.value = player.lane;
+    view.obstacleCount.value = countActiveObstacles(runtime.spawn.obstacles);
+    view.score.value = getTotalScore(runtime);
+    view.coins.value = runtime.score.coinsCollected;
+  }
 }
 
 function buildRoadPath(width: number, height: number): SkPath {
@@ -139,13 +307,38 @@ export function Phase3Game() {
     [initialSeed, initialSessionId],
   );
 
-  const canvasSize = useSharedValue({ width: 0, height: 0 });
+  const initialWindow = useMemo(() => Dimensions.get('window'), []);
+  const canvasSize = useSharedValue({
+    width: initialWindow.width,
+    height: initialWindow.height,
+  });
+  const lastCanvasSizeRef = useRef({
+    width: initialWindow.width,
+    height: initialWindow.height,
+  });
+  const handleCanvasLayout = useCallback(
+    (event: LayoutChangeEvent) => {
+      const { width, height } = event.nativeEvent.layout;
+      if (width <= 0 || height <= 0) {
+        return;
+      }
+      const prev = lastCanvasSizeRef.current;
+      if (prev.width === width && prev.height === height) {
+        return;
+      }
+      lastCanvasSizeRef.current = { width, height };
+      canvasSize.value = { width, height };
+    },
+    [canvasSize],
+  );
   const input = usePlayerInput();
 
   const obstacleBuffers = useSharedValue(createObstacleRenderBuffers());
   const coinBuffers = useSharedValue(createCoinRenderBuffers());
   const obstacleRenderVersion = useSharedValue(0);
   const coinRenderVersion = useSharedValue(0);
+  const hadActiveObstacles = useSharedValue(false);
+  const hadActiveCoins = useSharedValue(false);
 
   const phase = useSharedValue<GamePhase>('READY');
   const lane = useSharedValue(1);
@@ -154,15 +347,13 @@ export function Phase3Game() {
   const playerHeight = useSharedValue(96);
   const jumpOffset = useSharedValue(0);
   const animProgress = useSharedValue(0);
-  const traveled = useSharedValue(0);
-  const speed = useSharedValue(520);
   const obstacleCount = useSharedValue(0);
   const collisionType = useSharedValue(-1);
   const score = useSharedValue(0);
   const coins = useSharedValue(0);
-  const distance = useSharedValue(0);
   const smoothedFrameMs = useSharedValue(16.7);
   const lastHudReportMs = useSharedValue(0);
+  const isHome = useSharedValue(false);
 
   const view = useMemo<GameViewState>(
     () => ({
@@ -173,13 +364,10 @@ export function Phase3Game() {
       playerHeight,
       jumpOffset,
       animProgress,
-      traveled,
-      speed,
       obstacleCount,
       collisionType,
       score,
       coins,
-      distance,
     }),
     [
       phase,
@@ -189,13 +377,10 @@ export function Phase3Game() {
       playerHeight,
       jumpOffset,
       animProgress,
-      traveled,
-      speed,
       obstacleCount,
       collisionType,
       score,
       coins,
-      distance,
     ],
   );
 
@@ -214,9 +399,6 @@ export function Phase3Game() {
   const spawnRoadBlockRequested = useSharedValue(false);
   const nextSessionId = useSharedValue(initialSessionId);
 
-  const [hudScore, setHudScore] = useState(0);
-  const [hudCoins, setHudCoins] = useState(0);
-  const [hudDistance, setHudDistance] = useState(0);
   const [overlayVisible, setOverlayVisible] = useState(false);
   const [overlayScore, setOverlayScore] = useState(0);
   const [overlayBest, setOverlayBest] = useState(0);
@@ -225,25 +407,129 @@ export function Phase3Game() {
   const [overlayNewBest, setOverlayNewBest] = useState(false);
   const [stats, setStats] = useState<PersistedStats>(DEFAULT_STATS);
   const [homeScreen, setHomeScreen] = useState(false);
-  const [debugPhase, setDebugPhase] = useState<GamePhase>('READY');
+
+  const hudRef = useRef<HudOverlayHandle | null>(null);
+  const latestHudSnapshotRef = useRef<HudSnapshot>({
+    score: 0,
+    coins: 0,
+    distance: 0,
+    phase: 'READY',
+    runGeneration: 1,
+  });
+  const readLatestHudSnapshot = useCallback(() => latestHudSnapshotRef.current, []);
+  const pushHudSnapshot = useCallback((snapshot: HudSnapshot) => {
+    latestHudSnapshotRef.current = snapshot;
+    hudRef.current?.applySnapshot(snapshot);
+  }, []);
 
   const statsRef = useRef<PersistedStats>(DEFAULT_STATS);
+  const mountedRef = useRef(true);
+  const loadPromiseRef = useRef<Promise<LoadStatsResult> | null>(null);
+  const statsQueueRef = useRef<Promise<void>>(Promise.resolve());
+  const hasHydratedRef = useRef(false);
+  const failedReadFieldsRef = useRef<Set<StatField>>(new Set());
+  const sessionDeltaRef = useRef({ maxScore: 0, coins: 0, games: 0 });
+  const savedSnapshotRef = useRef<PersistedStats | null>(null);
+  const pendingFlushRef = useRef(false);
   const hudLastUpdateRef = useRef(0);
   const hudLastValuesRef = useRef({ score: -1, coins: -1, distance: -1 });
   const sessionIdRef = useRef(initialSessionId);
-  const lastPersistedSessionRef = useRef(-1);
+  const acknowledgedRunSessionRef = useRef(initialSessionId);
+  const highestClaimedSessionIdRef = useRef(-1);
   const gameOverHandledRef = useRef(-1);
 
-  useEffect(() => {
-    let mounted = true;
-    loadPersistedStats().then((loaded) => {
-      if (!mounted) return;
-      statsRef.current = loaded;
-      setStats(loaded);
-      setOverlayBest(loaded.bestScore);
+  const flushStatsSnapshot = useCallback(async () => {
+    let current = statsRef.current;
+
+    if (failedReadFieldsRef.current.size > 0) {
+      const retry = await retryReadFailedFields([...failedReadFieldsRef.current]);
+      failedReadFieldsRef.current = new Set(retry.failedFields);
+
+      let merged = current;
+      if (retry.values.bestScore !== undefined) {
+        merged = {
+          ...merged,
+          bestScore: Math.max(retry.values.bestScore, sessionDeltaRef.current.maxScore),
+        };
+      }
+      if (retry.values.totalLifetimeCoins !== undefined) {
+        merged = {
+          ...merged,
+          totalLifetimeCoins:
+            retry.values.totalLifetimeCoins + sessionDeltaRef.current.coins,
+        };
+      }
+      if (retry.values.totalGamesPlayed !== undefined) {
+        merged = {
+          ...merged,
+          totalGamesPlayed: retry.values.totalGamesPlayed + sessionDeltaRef.current.games,
+        };
+      }
+
+      if (merged !== current) {
+        current = merged;
+        statsRef.current = merged;
+        if (mountedRef.current) {
+          setStats(merged);
+        }
+      }
+    }
+
+    const saveResult = await savePersistedStatsDetailed(current, {
+      skipFields: failedReadFieldsRef.current,
     });
+    if (saveResult.ok && failedReadFieldsRef.current.size === 0) {
+      savedSnapshotRef.current = current;
+      pendingFlushRef.current = false;
+    } else {
+      pendingFlushRef.current = true;
+    }
+  }, []);
+
+  const retryPendingPersistence = useCallback(() => {
+    if (!pendingFlushRef.current) {
+      return;
+    }
+    statsQueueRef.current = statsQueueRef.current
+      .then(async () => {
+        if (!pendingFlushRef.current || !hasHydratedRef.current) {
+          return;
+        }
+        await flushStatsSnapshot();
+      })
+      .catch((error) => {
+        console.warn('[DashQuest][persistence] Pending flush retry failed:', error);
+      });
+  }, [flushStatsSnapshot]);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    const loadPromise = loadPersistedStatsDetailed();
+    loadPromiseRef.current = loadPromise;
+
+    statsQueueRef.current = statsQueueRef.current
+      .then(async () => {
+        const result = await loadPromise;
+        if (!hasHydratedRef.current) {
+          hasHydratedRef.current = true;
+          failedReadFieldsRef.current = new Set(result.failedFields);
+          statsRef.current = result.stats;
+          if (result.failedFields.length === 0) {
+            savedSnapshotRef.current = result.stats;
+          }
+          if (mountedRef.current) {
+            setStats(result.stats);
+            setOverlayBest(result.stats.bestScore);
+          }
+        }
+      })
+      .catch((error) => {
+        console.warn('[DashQuest][persistence] Initial hydration failed:', error);
+        hasHydratedRef.current = true;
+      });
+
     return () => {
-      mounted = false;
+      mountedRef.current = false;
     };
   }, []);
 
@@ -252,70 +538,147 @@ export function Phase3Game() {
       if (state !== 'active') {
         // Prevent a giant dt spike when returning from background.
         smoothedFrameMs.value = 16.7;
+      } else {
+        retryPendingPersistence();
       }
     });
     return () => sub.remove();
-  }, [smoothedFrameMs]);
+  }, [retryPendingPersistence, smoothedFrameMs]);
 
-  const persistRun = useCallback((finalScore: number, runCoins: number, sessionId: number) => {
-    if (lastPersistedSessionRef.current === sessionId) {
-      return;
-    }
-    lastPersistedSessionRef.current = sessionId;
+  const persistRun = useCallback(
+    (finalScore: number, runCoins: number, sessionId: number) => {
+      if (
+        sessionId !== sessionIdRef.current ||
+        sessionId <= highestClaimedSessionIdRef.current
+      ) {
+        return;
+      }
+      highestClaimedSessionIdRef.current = sessionId;
 
-    const prev = statsRef.current;
-    const next: PersistedStats = {
-      bestScore: Math.max(prev.bestScore, finalScore),
-      totalLifetimeCoins: prev.totalLifetimeCoins + runCoins,
-      totalGamesPlayed: prev.totalGamesPlayed + 1,
-    };
-    statsRef.current = next;
-    setStats(next);
-    setOverlayScore(finalScore);
-    setOverlayBest(next.bestScore);
-    setOverlayCoins(runCoins);
-    setOverlayNewBest(finalScore > prev.bestScore && finalScore > 0);
-    setOverlayVisible(true);
-    void savePersistedStats(next);
-  }, []);
+      const claimedSession = {
+        sessionId,
+        finalScore: Number.isFinite(finalScore) ? Math.max(0, Math.floor(finalScore)) : 0,
+        runCoins: Number.isFinite(runCoins) ? Math.max(0, Math.floor(runCoins)) : 0,
+      };
+
+      const optimisticPrev = statsRef.current;
+      setOverlayScore(claimedSession.finalScore);
+      setOverlayBest(Math.max(optimisticPrev.bestScore, claimedSession.finalScore));
+      setOverlayCoins(claimedSession.runCoins);
+      setOverlayNewBest(
+        claimedSession.finalScore > optimisticPrev.bestScore &&
+          claimedSession.finalScore > 0,
+      );
+      setOverlayVisible(true);
+
+      statsQueueRef.current = statsQueueRef.current
+        .then(async () => {
+          if (!hasHydratedRef.current) {
+            const loadPromise = loadPromiseRef.current ?? loadPersistedStatsDetailed();
+            loadPromiseRef.current = loadPromise;
+            const result = await loadPromise;
+            hasHydratedRef.current = true;
+            failedReadFieldsRef.current = new Set(result.failedFields);
+            statsRef.current = result.stats;
+          }
+
+          const prev = statsRef.current;
+          sessionDeltaRef.current = {
+            maxScore: Math.max(sessionDeltaRef.current.maxScore, claimedSession.finalScore),
+            coins: sessionDeltaRef.current.coins + claimedSession.runCoins,
+            games: sessionDeltaRef.current.games + 1,
+          };
+
+          const next: PersistedStats = {
+            bestScore: Math.max(prev.bestScore, claimedSession.finalScore),
+            totalLifetimeCoins: prev.totalLifetimeCoins + claimedSession.runCoins,
+            totalGamesPlayed: prev.totalGamesPlayed + 1,
+          };
+
+          statsRef.current = next;
+          pendingFlushRef.current = true;
+
+          if (mountedRef.current) {
+            setStats(next);
+            if (sessionIdRef.current === claimedSession.sessionId) {
+              setOverlayBest(next.bestScore);
+              setOverlayNewBest(
+                claimedSession.finalScore > prev.bestScore &&
+                  claimedSession.finalScore > 0,
+              );
+            }
+          }
+
+          await flushStatsSnapshot();
+        })
+        .catch((error) => {
+          console.warn('[DashQuest][persistence] Failed to persist run:', error);
+          pendingFlushRef.current = true;
+        });
+    },
+    [flushStatsSnapshot],
+  );
 
   const onGameOver = useCallback(
     (finalScore: number, runCoins: number, runDistance: number, sessionId: number) => {
-      if (gameOverHandledRef.current === sessionId) {
+      if (sessionId !== sessionIdRef.current || sessionId <= gameOverHandledRef.current) {
         return;
       }
       gameOverHandledRef.current = sessionId;
-      setDebugPhase('GAME_OVER');
+      if (__DEV__) {
+        pushHudSnapshot({
+          ...latestHudSnapshotRef.current,
+          phase: 'GAME_OVER',
+        });
+      }
       setOverlayDistance(Math.floor(runDistance));
       persistRun(finalScore, runCoins, sessionId);
     },
-    [persistRun],
+    [persistRun, pushHudSnapshot],
   );
 
   const updateHud = useCallback(
-    (nextScore: number, nextCoins: number, nextDistance: number, phaseValue: GamePhase) => {
+    (
+      nextScore: number,
+      nextCoins: number,
+      nextDistance: number,
+      phaseValue: GamePhase,
+      sessionId: number,
+    ) => {
+      if (sessionId !== sessionIdRef.current) {
+        return;
+      }
+
       const dist = Math.floor(nextDistance);
       const prev = hudLastValuesRef.current;
       const now = Date.now();
 
-      if (now - hudLastUpdateRef.current < 100) {
+      if (phaseValue !== 'GAME_OVER' && now - hudLastUpdateRef.current < 100) {
         return;
       }
 
       if (prev.score === nextScore && prev.coins === nextCoins && prev.distance === dist) {
         hudLastUpdateRef.current = now;
-        setDebugPhase((p) => (p === phaseValue ? p : phaseValue));
+        if (__DEV__ && latestHudSnapshotRef.current.phase !== phaseValue) {
+          pushHudSnapshot({
+            ...latestHudSnapshotRef.current,
+            phase: phaseValue,
+          });
+        }
         return;
       }
 
       hudLastUpdateRef.current = now;
       hudLastValuesRef.current = { score: nextScore, coins: nextCoins, distance: dist };
-      setHudScore(nextScore);
-      setHudCoins(nextCoins);
-      setHudDistance(dist);
-      setDebugPhase((p) => (p === phaseValue ? p : phaseValue));
+      pushHudSnapshot({
+        score: nextScore,
+        coins: nextCoins,
+        distance: dist,
+        phase: phaseValue,
+        runGeneration: latestHudSnapshotRef.current.runGeneration,
+      });
     },
-    [],
+    [pushHudSnapshot],
   );
 
   const clearInput = useCallback(() => {
@@ -329,19 +692,28 @@ export function Phase3Game() {
     input.slide.value = 0;
   }, [input]);
 
-  const applyRunUiReset = useCallback((newSessionId: number) => {
-    sessionIdRef.current = newSessionId;
-    gameOverHandledRef.current = -1;
-    setOverlayVisible(false);
-    setOverlayNewBest(false);
-    setHudScore(0);
-    setHudCoins(0);
-    setHudDistance(0);
-    setDebugPhase('RUNNING');
-    hudLastUpdateRef.current = 0;
-    hudLastValuesRef.current = { score: -1, coins: -1, distance: -1 };
-    setHomeScreen(false);
-  }, []);
+  const applyRunUiReset = useCallback(
+    (newSessionId: number) => {
+      if (acknowledgedRunSessionRef.current === newSessionId) {
+        return;
+      }
+      acknowledgedRunSessionRef.current = newSessionId;
+      sessionIdRef.current = newSessionId;
+      hudLastUpdateRef.current = 0;
+      hudLastValuesRef.current = { score: -1, coins: -1, distance: -1 };
+      pushHudSnapshot({
+        score: 0,
+        coins: 0,
+        distance: 0,
+        phase: 'RUNNING',
+        runGeneration: latestHudSnapshotRef.current.runGeneration + 1,
+      });
+      setOverlayVisible(false);
+      setOverlayNewBest(false);
+      setHomeScreen(false);
+    },
+    [pushHudSnapshot],
+  );
 
   const requestStartNewRun = useCallback(() => {
     const useFixed = fixedSeedMode.value > 0;
@@ -350,33 +722,47 @@ export function Phase3Game() {
       nextSeed.value = seed;
       debugSeed.value = seed;
     }
-    const newSessionId = Date.now() + Math.floor(Math.random() * 1000);
+    const newSessionId = Math.max(sessionIdRef.current, nextSessionId.value) + 1;
     nextSeed.value = seed;
     nextSessionId.value = newSessionId;
     sessionIdRef.current = newSessionId;
+    isHome.value = false;
     clearInput();
-    smoothedFrameMs.value = 16.7;
+    if (__DEV__) {
+      smoothedFrameMs.value = 16.7;
+    }
     resetRequested.value = true;
     // Apply UI immediately for responsiveness; worklet will reset runtime.
     applyRunUiReset(newSessionId);
-  }, [applyRunUiReset, clearInput, debugSeed, fixedSeedMode, nextSeed, nextSessionId, resetRequested, smoothedFrameMs]);
+  }, [
+    applyRunUiReset,
+    clearInput,
+    debugSeed,
+    fixedSeedMode,
+    isHome,
+    nextSeed,
+    nextSessionId,
+    resetRequested,
+    smoothedFrameMs,
+  ]);
 
   const goHome = useCallback(() => {
+    isHome.value = true;
+    latestHudSnapshotRef.current = {
+      ...latestHudSnapshotRef.current,
+      phase: 'READY',
+    };
     setOverlayVisible(false);
     setHomeScreen(true);
-    setDebugPhase('READY');
-  }, []);
+  }, [isHome]);
 
   const startFromHome = useCallback(() => {
+    isHome.value = false;
     setHomeScreen(false);
     requestStartNewRun();
-  }, [requestStartNewRun]);
+  }, [isHome, requestStartNewRun]);
 
   const systemFontFamily = Platform.OS === 'android' ? 'sans-serif' : 'Helvetica';
-  const bodyFont = useMemo(
-    () => matchFont({ fontFamily: systemFontFamily, fontSize: 14, fontWeight: 'bold' }),
-    [systemFontFamily],
-  );
   const titleFont = useMemo(
     () => matchFont({ fontFamily: systemFontFamily, fontSize: 20, fontWeight: 'bold' }),
     [systemFontFamily],
@@ -386,118 +772,208 @@ export function Phase3Game() {
     [systemFontFamily],
   );
 
-  useFrameCallback((frameInfo) => {
-    'worklet';
+  const frameLoopCallback = useCallback(
+    (frameInfo: FrameInfo) => {
+      'worklet';
 
-    const rawFrameMs = frameInfo.timeSincePreviousFrame;
-    if (rawFrameMs === null) {
-      return;
-    }
-
-    const frameMs = Math.min(rawFrameMs, MAX_FRAME_MS);
-    smoothedFrameMs.value = smoothedFrameMs.value * 0.9 + frameMs * 0.1;
-
-    if (resetRequested.value) {
-      const sid = nextSessionId.value || runtime.sessionId + 1;
-      resetPhase3Runtime(runtime, nextSeed.value, sid);
-      input.active.value = false;
-      input.startX.value = 0;
-      input.startY.value = 0;
-      input.triggered.value = false;
-      input.left.value = 0;
-      input.right.value = 0;
-      input.jump.value = 0;
-      input.slide.value = 0;
-      spawnRequested.value = false;
-      resetRequested.value = false;
-      publishGameState(runtime, view);
-      syncObstacleRenderBuffers(runtime.spawn, obstacleBuffers.value);
-      syncCoinRenderBuffers(runtime.coins, coinBuffers.value);
-      notifyChange(obstacleBuffers);
-      notifyChange(coinBuffers);
-      obstacleRenderVersion.value += 1;
-      coinRenderVersion.value += 1;
-      return;
-    }
-
-    if (spawnRequested.value) {
-      if (runtime.phase === 'RUNNING') {
-        const selectedLane = Math.max(
-          0,
-          Math.min(2, Math.round(debugLane.value)),
-        ) as LaneIndex;
-        spawnObstacle(
-          runtime.spawn,
-          obstacleTypeFromIndex(debugType.value),
-          selectedLane,
-          debugDistance.value,
-        );
+      const rawFrameMs = frameInfo.timeSincePreviousFrame;
+      if (rawFrameMs === null) {
+        return;
       }
-      spawnRequested.value = false;
-    }
 
-    if (spawnCoinRequested.value) {
-      if (runtime.phase === 'RUNNING') {
-        const laneIndex = Math.max(0, Math.min(2, Math.round(runtime.player.laneVisual))) as LaneIndex;
-        let hasPending = false;
-        for (let i = 0; i < runtime.coins.coins.length; i += 1) {
-          const coin = runtime.coins.coins[i];
-          if (!coin.active || coin.collected) {
-            continue;
-          }
-          if (coin.lane === laneIndex && coin.distance > -20 && coin.distance < 220) {
-            hasPending = true;
-            break;
-          }
-        }
-        if (!hasPending) {
-          spawnCoin(runtime.coins, laneIndex, 140);
-        }
-      }
-      spawnCoinRequested.value = false;
-    }
+      const frameMs = Math.min(rawFrameMs, MAX_FRAME_MS);
 
-    if (spawnRoadBlockRequested.value) {
-      if (runtime.phase === 'RUNNING') {
-        const laneIndex = Math.max(0, Math.min(2, Math.round(runtime.player.laneVisual))) as LaneIndex;
-        let hasPending = false;
-        for (let i = 0; i < runtime.spawn.obstacles.length; i += 1) {
-          const obs = runtime.spawn.obstacles[i];
-          if (!obs.active || obs.resolved || obs.type !== 'ROAD_BLOCK') {
-            continue;
-          }
-          if (obs.lane === laneIndex && obs.distance > -20 && obs.distance < 220) {
-            hasPending = true;
-            break;
-          }
-        }
-        if (!hasPending) {
-          spawnObstacle(runtime.spawn, 'ROAD_BLOCK', laneIndex, 110);
-        }
-      }
-      spawnRoadBlockRequested.value = false;
-    }
-
-    if (forceGameOverRequested.value) {
-      if (runtime.phase === 'RUNNING' || runtime.phase === 'COLLIDED') {
-        runtime.phase = 'GAME_OVER';
-        runtime.collidedElapsedMs = 0;
-        // Ensure overlay path executes through the same transition handler.
-        const currentScore = getTotalScore(runtime);
+      if (resetRequested.value) {
+        const sid =
+          nextSessionId.value > runtime.sessionId
+            ? nextSessionId.value
+            : runtime.sessionId + 1;
+        nextSessionId.value = sid;
+        isHome.value = false;
+        resetPhase3Runtime(runtime, nextSeed.value, sid);
+        input.active.value = false;
+        input.startX.value = 0;
+        input.startY.value = 0;
+        input.triggered.value = false;
+        input.left.value = 0;
+        input.right.value = 0;
+        input.jump.value = 0;
+        input.slide.value = 0;
+        spawnRequested.value = false;
+        spawnCoinRequested.value = false;
+        spawnRoadBlockRequested.value = false;
+        forceGameOverRequested.value = false;
+        lastHudReportMs.value = 0;
+        resetRequested.value = false;
         publishGameState(runtime, view);
         syncObstacleRenderBuffers(runtime.spawn, obstacleBuffers.value);
         syncCoinRenderBuffers(runtime.coins, coinBuffers.value);
-        notifyChange(obstacleBuffers);
-        notifyChange(coinBuffers);
+        hadActiveObstacles.value = obstacleBuffers.value.active[0] > 0.5;
+        hadActiveCoins.value = coinBuffers.value.active[0] > 0.5;
         obstacleRenderVersion.value += 1;
         coinRenderVersion.value += 1;
+        scheduleOnRN(applyRunUiReset, sid);
+        return;
+      }
+
+      if (spawnRequested.value) {
+        if (runtime.phase === 'RUNNING') {
+          const selectedLane = Math.max(
+            0,
+            Math.min(2, Math.round(debugLane.value)),
+          ) as LaneIndex;
+          spawnObstacle(
+            runtime.spawn,
+            obstacleTypeFromIndex(debugType.value),
+            selectedLane,
+            debugDistance.value,
+          );
+        }
+        spawnRequested.value = false;
+      }
+
+      if (spawnCoinRequested.value) {
+        if (runtime.phase === 'RUNNING') {
+          const laneIndex = Math.max(
+            0,
+            Math.min(2, Math.round(runtime.player.laneVisual)),
+          ) as LaneIndex;
+          let hasPending = false;
+          for (let i = 0; i < runtime.coins.coins.length; i += 1) {
+            const coin = runtime.coins.coins[i];
+            if (!coin.active || coin.collected) {
+              continue;
+            }
+            if (coin.lane === laneIndex && coin.distance > -20 && coin.distance < 220) {
+              hasPending = true;
+              break;
+            }
+          }
+          if (!hasPending) {
+            spawnCoin(runtime.coins, laneIndex, 140);
+          }
+        }
+        spawnCoinRequested.value = false;
+      }
+
+      if (spawnRoadBlockRequested.value) {
+        if (runtime.phase === 'RUNNING') {
+          const laneIndex = Math.max(
+            0,
+            Math.min(2, Math.round(runtime.player.laneVisual)),
+          ) as LaneIndex;
+          let hasPending = false;
+          for (let i = 0; i < runtime.spawn.obstacles.length; i += 1) {
+            const obs = runtime.spawn.obstacles[i];
+            if (!obs.active || obs.resolved || obs.type !== 'ROAD_BLOCK') {
+              continue;
+            }
+            if (obs.lane === laneIndex && obs.distance > -20 && obs.distance < 220) {
+              hasPending = true;
+              break;
+            }
+          }
+          if (!hasPending) {
+            spawnObstacle(runtime.spawn, 'ROAD_BLOCK', laneIndex, 110);
+          }
+        }
+        spawnRoadBlockRequested.value = false;
+      }
+
+      if (forceGameOverRequested.value) {
+        if (runtime.phase === 'RUNNING' || runtime.phase === 'COLLIDED') {
+          runtime.phase = 'GAME_OVER';
+          runtime.collidedElapsedMs = 0;
+          // Ensure overlay path executes through the same transition handler.
+          const currentScore = getTotalScore(runtime);
+          publishGameState(runtime, view);
+          syncObstacleRenderBuffers(runtime.spawn, obstacleBuffers.value);
+          syncCoinRenderBuffers(runtime.coins, coinBuffers.value);
+          hadActiveObstacles.value = obstacleBuffers.value.active[0] > 0.5;
+          hadActiveCoins.value = coinBuffers.value.active[0] > 0.5;
+          obstacleRenderVersion.value += 1;
+          coinRenderVersion.value += 1;
+          scheduleOnRN(
+            updateHud,
+            currentScore,
+            runtime.score.coinsCollected,
+            runtime.score.distanceTraveled,
+            runtime.phase,
+            runtime.sessionId,
+          );
+          scheduleOnRN(
+            onGameOver,
+            currentScore,
+            runtime.score.coinsCollected,
+            runtime.score.distanceTraveled,
+            runtime.sessionId,
+          );
+        }
+        forceGameOverRequested.value = false;
+        return;
+      }
+
+      if (!isHome.value && runtime.phase === 'READY') {
+        // Auto-start from READY once frame loop is alive (first playable session).
+        runtime.phase = 'RUNNING';
+      }
+
+      if (isHome.value || runtime.phase === 'GAME_OVER' || runtime.phase === 'PAUSED') {
+        if (!isHome.value && view.phase.value !== runtime.phase) {
+          view.phase.value = runtime.phase;
+          scheduleOnRN(
+            updateHud,
+            getTotalScore(runtime),
+            runtime.score.coinsCollected,
+            runtime.score.distanceTraveled,
+            runtime.phase,
+            runtime.sessionId,
+          );
+        }
+        return;
+      }
+
+      if (__DEV__) {
+        smoothedFrameMs.value = smoothedFrameMs.value * 0.9 + frameMs * 0.1;
+      }
+
+      const transitionedToGameOver = stepPhase3(
+        runtime,
+        input,
+        frameMs,
+        autoSpawn.value > 0,
+      );
+
+      publishGameState(runtime, view);
+      syncObstacleRenderBuffers(runtime.spawn, obstacleBuffers.value);
+      syncCoinRenderBuffers(runtime.coins, coinBuffers.value);
+      const hasActiveObstacles = obstacleBuffers.value.active[0] > 0.5;
+      if (hasActiveObstacles || hadActiveObstacles.value) {
+        obstacleRenderVersion.value += 1;
+      }
+      hadActiveObstacles.value = hasActiveObstacles;
+
+      const hasActiveCoins = coinBuffers.value.active[0] > 0.5;
+      if (hasActiveCoins || hadActiveCoins.value) {
+        coinRenderVersion.value += 1;
+      }
+      hadActiveCoins.value = hasActiveCoins;
+
+      const currentScore = getTotalScore(runtime);
+      const now = frameInfo.timestamp;
+      if (now - lastHudReportMs.value >= 100 || transitionedToGameOver) {
+        lastHudReportMs.value = now;
         scheduleOnRN(
           updateHud,
           currentScore,
           runtime.score.coinsCollected,
           runtime.score.distanceTraveled,
           runtime.phase,
+          runtime.sessionId,
         );
+      }
+
+      if (transitionedToGameOver) {
         scheduleOnRN(
           onGameOver,
           currentScore,
@@ -506,71 +982,66 @@ export function Phase3Game() {
           runtime.sessionId,
         );
       }
-      forceGameOverRequested.value = false;
-      return;
-    }
-
-    if (runtime.phase === 'READY') {
-      // Auto-start from READY once frame loop is alive (first playable session).
-      runtime.phase = 'RUNNING';
-    }
-
-    const transitionedToGameOver = stepPhase3(runtime, input, frameMs, autoSpawn.value > 0);
-
-    publishGameState(runtime, view);
-    syncObstacleRenderBuffers(runtime.spawn, obstacleBuffers.value);
-    syncCoinRenderBuffers(runtime.coins, coinBuffers.value);
-    notifyChange(obstacleBuffers);
-    notifyChange(coinBuffers);
-    obstacleRenderVersion.value += 1;
-    coinRenderVersion.value += 1;
-
-    const currentScore = getTotalScore(runtime);
-    const now = frameInfo.timestamp;
-    if (now - lastHudReportMs.value >= 100 || transitionedToGameOver) {
-      lastHudReportMs.value = now;
-      scheduleOnRN(
-        updateHud,
-        currentScore,
-        runtime.score.coinsCollected,
-        runtime.score.distanceTraveled,
-        runtime.phase,
-      );
-    }
-
-    if (transitionedToGameOver) {
-      scheduleOnRN(
-        onGameOver,
-        currentScore,
-        runtime.score.coinsCollected,
-        runtime.score.distanceTraveled,
-        runtime.sessionId,
-      );
-    }
-  });
-
-  const panGesture = usePanGesture({
-    minDistance: 8,
-    shouldCancelWhenOutside: false,
-    onBegin: (event) => {
-      'worklet';
-      if (phase.value === 'GAME_OVER' || phase.value === 'READY') {
-        return;
-      }
-      beginSwipe(input, event.x, event.y);
     },
-    onUpdate: (event) => {
-      'worklet';
-      if (phase.value === 'GAME_OVER' || phase.value === 'READY') {
-        return;
-      }
-      updateSwipe(input, event.translationX, event.translationY);
-    },
-    onFinalize: () => {
-      'worklet';
-      endSwipe(input);
-    },
-  });
+    [
+      applyRunUiReset,
+      autoSpawn,
+      coinBuffers,
+      coinRenderVersion,
+      debugDistance,
+      debugLane,
+      debugType,
+      forceGameOverRequested,
+      hadActiveCoins,
+      hadActiveObstacles,
+      input,
+      isHome,
+      lastHudReportMs,
+      nextSeed,
+      nextSessionId,
+      obstacleBuffers,
+      obstacleRenderVersion,
+      onGameOver,
+      resetRequested,
+      runtime,
+      smoothedFrameMs,
+      spawnCoinRequested,
+      spawnRequested,
+      spawnRoadBlockRequested,
+      updateHud,
+      view,
+    ],
+  );
+
+  useFrameCallback(frameLoopCallback, true);
+
+  const panGestureConfig = useMemo<Parameters<typeof usePanGesture>[0]>(
+    () => ({
+      minDistance: 8,
+      shouldCancelWhenOutside: false,
+      onBegin: (event) => {
+        'worklet';
+        if (phase.value === 'GAME_OVER' || phase.value === 'READY') {
+          return;
+        }
+        beginSwipe(input, event.x, event.y);
+      },
+      onUpdate: (event) => {
+        'worklet';
+        if (phase.value === 'GAME_OVER' || phase.value === 'READY') {
+          return;
+        }
+        updateSwipe(input, event.translationX, event.translationY);
+      },
+      onFinalize: () => {
+        'worklet';
+        endSwipe(input);
+      },
+    }),
+    [input, phase],
+  );
+
+  const panGesture = usePanGesture(panGestureConfig);
 
   const canvasWidth = useDerivedValue(() => canvasSize.value.width);
   const canvasHeight = useDerivedValue(() => canvasSize.value.height);
@@ -694,23 +1165,6 @@ export function Phase3Game() {
   const collisionTextX = useDerivedValue(() => canvasWidth.value / 2 - 142);
   const collisionTextY = useDerivedValue(() => collisionBannerY.value + 38);
 
-  const debugBoxY = useDerivedValue(() => Math.max(16, canvasSize.value.height - 130));
-  const debugLine1Y = useDerivedValue(() => debugBoxY.value + 25);
-  const debugLine2Y = useDerivedValue(() => debugBoxY.value + 50);
-  const debugLine3Y = useDerivedValue(() => debugBoxY.value + 75);
-  const debugText = useDerivedValue(() => {
-    const progress = Math.round(animProgress.value * 100);
-    return `PH ${phase.value}  |  ${playerState.value}  |  LANE ${Math.round(lane.value) + 1}/3  |  ANIM ${progress}%`;
-  });
-  const debugText2 = useDerivedValue(
-    () =>
-      `OBS ${Math.round(obstacleCount.value)}  |  COINS ${Math.round(coins.value)}  |  SC ${Math.round(score.value)}`,
-  );
-  const fpsText = useDerivedValue(() => {
-    const frameMs = smoothedFrameMs.value;
-    return `FRAME ${frameMs.toFixed(1)} ms  |  ~${Math.round(1000 / frameMs)} FPS`;
-  });
-
   const obstacleSlots = useMemo(
     () =>
       Array.from({ length: MAX_ACTIVE_OBSTACLES }, (_, index) => (
@@ -785,8 +1239,8 @@ export function Phase3Game() {
   return (
     <View style={styles.container}>
       <GestureDetector gesture={panGesture}>
-        <View style={styles.canvasHost}>
-          <Canvas style={styles.canvas} opaque onSize={canvasSize}>
+        <View style={styles.canvasHost} onLayout={handleCanvasLayout}>
+          <Canvas style={styles.canvas} opaque>
             <Fill color="#09101D" />
             <Rect x={0} y={0} width={canvasWidth} height={skyHeight} color="#10213A" />
             <Rect x={0} y={horizonLineY} width={canvasWidth} height={4} color="#2A6F97" />
@@ -829,58 +1283,25 @@ export function Phase3Game() {
             </Group>
 
             {__DEV__ && (
-              <>
-                <RoundedRect x={16} y={debugBoxY} width={340} height={100} r={12} color="#050A12" opacity={0.78} />
-                <SkText x={28} y={debugLine1Y} text={debugText} font={bodyFont} color="#8AC926" />
-                <SkText x={28} y={debugLine2Y} text={debugText2} font={bodyFont} color="#8AC926" />
-                <SkText x={28} y={debugLine3Y} text={fpsText} font={bodyFont} color="#8AC926" />
-              </>
+              <DevCanvasOverlay
+                canvasSize={canvasSize}
+                phase={phase}
+                playerState={playerState}
+                lane={lane}
+                animProgress={animProgress}
+                obstacleCount={obstacleCount}
+                coins={coins}
+                score={score}
+                smoothedFrameMs={smoothedFrameMs}
+              />
             )}
           </Canvas>
         </View>
       </GestureDetector>
 
-      <View style={styles.hud} pointerEvents="none">
-        <View
-          style={styles.hudScorePill}
-          testID="hud-score"
-          accessibilityLabel={`score:${hudScore}`}
-        >
-          <Text style={styles.hudScoreLabel}>SCORE</Text>
-          <Text style={styles.hudScoreValue}>{hudScore.toLocaleString()}</Text>
-        </View>
-        <View style={styles.hudRight}>
-          <View
-            style={styles.hudPill}
-            testID="hud-coins"
-            accessibilityLabel={`coins:${hudCoins}`}
-          >
-            <Text style={styles.hudCoinText}>● {hudCoins}</Text>
-          </View>
-          <View
-            style={styles.hudPill}
-            testID="hud-distance"
-            accessibilityLabel={`distance:${hudDistance}`}
-          >
-            <Text style={styles.hudDistText}>{hudDistance}m</Text>
-          </View>
-        </View>
-      </View>
+      <HudOverlay ref={hudRef} readInitialSnapshot={readLatestHudSnapshot} />
 
-      {__DEV__ && (
-        <View style={styles.hudPhaseProbe} pointerEvents="box-none">
-          <Text
-            style={styles.hudPhaseProbeText}
-            testID="hud-phase"
-            accessible={true}
-            accessibilityLabel={`phase:${debugPhase}`}
-          >
-            {debugPhase}
-          </Text>
-        </View>
-      )}
-
-      <GameOverOverlay
+      <MemoGameOverOverlay
         visible={overlayVisible}
         score={overlayScore}
         bestScore={overlayBest}
@@ -892,7 +1313,7 @@ export function Phase3Game() {
       />
 
       {__DEV__ && (
-        <DebugPanel
+        <MemoDebugPanel
           initialSeed={initialSeed}
           obstacleType={debugType}
           lane={debugLane}
@@ -975,6 +1396,8 @@ const styles = StyleSheet.create({
     position: 'absolute',
     top: 116,
     left: 16,
+    flexDirection: 'row',
+    gap: 6,
     backgroundColor: 'rgba(5,10,18,0.55)',
     paddingHorizontal: 6,
     paddingVertical: 2,
