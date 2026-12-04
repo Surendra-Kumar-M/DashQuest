@@ -1,0 +1,194 @@
+appId: com.dashquest.app
+---
+# Pause/resume/Home lifecycle and natural game-over pause guard.
+# Requires a development build for DebugPanel, hud-phase, and hud-run probes.
+- launchApp:
+    clearState: true
+- tapOn:
+    text: "Continue"
+    optional: true
+- extendedWaitUntil:
+    visible:
+      id: "hud-score"
+    timeout: 150000
+- extendedWaitUntil:
+    visible:
+      id: "hud-phase"
+      text: "phase:RUNNING"
+    timeout: 15000
+- extendedWaitUntil:
+    visible:
+      id: "game-pause-button"
+    timeout: 10000
+# Isolate from random spawns and collect 1 deterministic coin before pausing.
+- extendedWaitUntil:
+    visible:
+      id: "debug-toggle"
+    timeout: 10000
+- tapOn:
+    id: "debug-toggle"
+- extendedWaitUntil:
+    visible:
+      id: "debug-spawn-coin"
+    timeout: 10000
+- tapOn:
+    text: "AUTO ON"
+- extendedWaitUntil:
+    visible:
+      text: "AUTO OFF"
+    timeout: 5000
+- tapOn:
+    text: "RESET"
+- extendedWaitUntil:
+    visible:
+      id: "hud-run"
+      text: "run:2"
+    timeout: 10000
+- extendedWaitUntil:
+    visible:
+      id: "hud-phase"
+      text: "phase:RUNNING"
+    timeout: 5000
+- tapOn:
+    id: "debug-spawn-coin"
+- tapOn:
+    id: "debug-toggle"
+- extendedWaitUntil:
+    visible:
+      id: "hud-coins"
+      text: "coins:1"
+    timeout: 5000
+- assertVisible:
+    id: "hud-score"
+    text: "score:[1-9][0-9]{2,}"
+# Pause gameplay and verify overlay + PAUSED state without advancing coins.
+- tapOn:
+    id: "game-pause-button"
+- extendedWaitUntil:
+    visible:
+      id: "pause-overlay"
+    timeout: 10000
+- assertVisible:
+    id: "pause-title"
+    text: "phase:PAUSED"
+- assertVisible:
+    id: "hud-phase"
+    text: "phase:PAUSED"
+- assertVisible:
+    id: "pause-resume-button"
+- assertVisible:
+    id: "pause-home-button"
+- assertNotVisible:
+    id: "game-pause-button"
+- repeat:
+    times: 5
+    commands:
+      - assertVisible:
+          id: "pause-overlay"
+      - assertVisible:
+          id: "hud-phase"
+          text: "phase:PAUSED"
+      - assertVisible:
+          id: "hud-coins"
+          text: "coins:1"
+      - assertVisible:
+          id: "hud-score"
+          text: "score:[1-9][0-9]{2,}"
+- takeScreenshot: .maestro/artifacts/09_paused
+# Resume must retain score/coins and allow collecting another coin in the same run.
+- tapOn:
+    id: "pause-resume-button"
+- extendedWaitUntil:
+    notVisible:
+      id: "pause-overlay"
+    timeout: 10000
+- extendedWaitUntil:
+    visible:
+      id: "hud-phase"
+      text: "phase:RUNNING"
+    timeout: 10000
+- assertVisible:
+    id: "game-pause-button"
+- assertVisible:
+    id: "hud-coins"
+    text: "coins:1"
+- assertVisible:
+    id: "hud-score"
+    text: "score:[1-9][0-9]{2,}"
+- tapOn:
+    id: "debug-toggle"
+- extendedWaitUntil:
+    visible:
+      id: "debug-spawn-coin"
+    timeout: 10000
+- tapOn:
+    id: "debug-spawn-coin"
+- tapOn:
+    id: "debug-toggle"
+- extendedWaitUntil:
+    visible:
+      id: "hud-coins"
+      text: "coins:2"
+    timeout: 5000
+- takeScreenshot: .maestro/artifacts/09_resumed
+# Pause again -> Home -> Play must start a clean new run.
+- tapOn:
+    id: "game-pause-button"
+- extendedWaitUntil:
+    visible:
+      id: "pause-overlay"
+    timeout: 10000
+- tapOn:
+    id: "pause-home-button"
+- extendedWaitUntil:
+    visible:
+      id: "home-play"
+    timeout: 10000
+- assertVisible:
+    id: "home-best"
+- assertNotVisible:
+    id: "pause-overlay"
+- tapOn:
+    id: "home-play"
+- extendedWaitUntil:
+    visible:
+      id: "hud-run"
+      text: "run:3"
+    timeout: 10000
+- extendedWaitUntil:
+    visible:
+      id: "hud-phase"
+      text: "phase:RUNNING"
+    timeout: 5000
+- assertVisible:
+    id: "hud-coins"
+    text: "coins:0"
+- assertVisible:
+    id: "game-pause-button"
+- takeScreenshot: .maestro/artifacts/09_home_restart
+# Natural GAME_OVER collision must not expose or trigger pause controls.
+- tapOn:
+    id: "debug-toggle"
+- extendedWaitUntil:
+    visible:
+      id: "debug-spawn-road-block"
+    timeout: 10000
+- tapOn:
+    id: "debug-spawn-road-block"
+- tapOn:
+    id: "debug-toggle"
+- extendedWaitUntil:
+    visible:
+      id: "game-over-overlay"
+    timeout: 8000
+- assertVisible:
+    id: "game-over-title"
+    text: "phase:GAME_OVER"
+- assertVisible:
+    id: "hud-phase"
+    text: "phase:GAME_OVER"
+- assertNotVisible:
+    id: "game-pause-button"
+- assertNotVisible:
+    id: "pause-overlay"
+- takeScreenshot: .maestro/artifacts/09_game_over_guard

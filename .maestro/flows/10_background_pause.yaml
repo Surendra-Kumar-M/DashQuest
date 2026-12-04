@@ -1,0 +1,175 @@
+appId: com.dashquest.app
+---
+# Backgrounding an active run must auto-pause and remain PAUSED on return.
+# Backgrounding an already paused run must preserve the pause overlay.
+# Requires a development build for DebugPanel, hud-phase, and hud-run probes.
+- launchApp:
+    clearState: true
+- tapOn:
+    text: "Continue"
+    optional: true
+- extendedWaitUntil:
+    visible:
+      id: "hud-score"
+    timeout: 150000
+- extendedWaitUntil:
+    visible:
+      id: "hud-phase"
+      text: "phase:RUNNING"
+    timeout: 15000
+- extendedWaitUntil:
+    visible:
+      id: "game-pause-button"
+    timeout: 10000
+# Isolate run and collect 1 coin before backgrounding.
+- extendedWaitUntil:
+    visible:
+      id: "debug-toggle"
+    timeout: 10000
+- tapOn:
+    id: "debug-toggle"
+- extendedWaitUntil:
+    visible:
+      id: "debug-spawn-coin"
+    timeout: 10000
+- tapOn:
+    text: "AUTO ON"
+- extendedWaitUntil:
+    visible:
+      text: "AUTO OFF"
+    timeout: 5000
+- tapOn:
+    text: "RESET"
+- extendedWaitUntil:
+    visible:
+      id: "hud-run"
+      text: "run:2"
+    timeout: 10000
+- extendedWaitUntil:
+    visible:
+      id: "hud-phase"
+      text: "phase:RUNNING"
+    timeout: 5000
+- tapOn:
+    id: "debug-spawn-coin"
+- tapOn:
+    id: "debug-toggle"
+- extendedWaitUntil:
+    visible:
+      id: "hud-coins"
+      text: "coins:1"
+    timeout: 5000
+- assertVisible:
+    id: "hud-score"
+    text: "score:[1-9][0-9]{2,}"
+# Background while RUNNING and return to app.
+- pressKey: Home
+- launchApp:
+    stopApp: false
+- extendedWaitUntil:
+    visible:
+      id: "pause-overlay"
+    timeout: 20000
+- assertVisible:
+    id: "pause-title"
+    text: "phase:PAUSED"
+- assertVisible:
+    id: "hud-phase"
+    text: "phase:PAUSED"
+- assertVisible:
+    id: "pause-resume-button"
+- assertNotVisible:
+    id: "game-pause-button"
+# Must not auto-resume; coins and score remain intact while paused.
+- repeat:
+    times: 5
+    commands:
+      - assertVisible:
+          id: "pause-overlay"
+      - assertVisible:
+          id: "hud-phase"
+          text: "phase:PAUSED"
+      - assertVisible:
+          id: "hud-coins"
+          text: "coins:1"
+      - assertVisible:
+          id: "hud-score"
+          text: "score:[1-9][0-9]{2,}"
+      - assertNotVisible:
+          id: "game-pause-button"
+- takeScreenshot: .maestro/artifacts/10_background_running_paused
+# Explicitly resume and verify simulation progresses normally.
+- tapOn:
+    id: "pause-resume-button"
+- extendedWaitUntil:
+    notVisible:
+      id: "pause-overlay"
+    timeout: 10000
+- extendedWaitUntil:
+    visible:
+      id: "hud-phase"
+      text: "phase:RUNNING"
+    timeout: 10000
+- assertVisible:
+    id: "game-pause-button"
+- tapOn:
+    id: "debug-toggle"
+- extendedWaitUntil:
+    visible:
+      id: "debug-spawn-coin"
+    timeout: 10000
+- tapOn:
+    id: "debug-spawn-coin"
+- tapOn:
+    id: "debug-toggle"
+- extendedWaitUntil:
+    visible:
+      id: "hud-coins"
+      text: "coins:2"
+    timeout: 5000
+# Pause manually, background while PAUSED, and confirm pause state persists on return.
+- tapOn:
+    id: "game-pause-button"
+- extendedWaitUntil:
+    visible:
+      id: "pause-overlay"
+    timeout: 10000
+- assertVisible:
+    id: "hud-phase"
+    text: "phase:PAUSED"
+- pressKey: Home
+- launchApp:
+    stopApp: false
+- extendedWaitUntil:
+    visible:
+      id: "pause-overlay"
+    timeout: 20000
+- assertVisible:
+    id: "pause-title"
+    text: "phase:PAUSED"
+- assertVisible:
+    id: "hud-phase"
+    text: "phase:PAUSED"
+- assertVisible:
+    id: "hud-coins"
+    text: "coins:2"
+- assertVisible:
+    id: "pause-resume-button"
+- assertNotVisible:
+    id: "game-pause-button"
+- takeScreenshot: .maestro/artifacts/10_background_paused_preserved
+# Final explicit resume works cleanly.
+- tapOn:
+    id: "pause-resume-button"
+- extendedWaitUntil:
+    notVisible:
+      id: "pause-overlay"
+    timeout: 10000
+- extendedWaitUntil:
+    visible:
+      id: "hud-phase"
+      text: "phase:RUNNING"
+    timeout: 10000
+- assertVisible:
+    id: "game-pause-button"
+- takeScreenshot: .maestro/artifacts/10_background_resumed
